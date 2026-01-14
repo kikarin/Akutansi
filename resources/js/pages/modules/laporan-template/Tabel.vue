@@ -2,7 +2,7 @@
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { type BreadcrumbItem } from '@/types';
 import { Head, router } from '@inertiajs/vue3';
@@ -12,6 +12,7 @@ import { useToast } from '@/components/ui/toast/useToast';
 import TabsContainer from '../base-page/TabsContainer.vue';
 import UangMasuk from './UangMasuk.vue';
 import { usePermission } from '@/composables/usePermission';
+import axios from 'axios';
 
 const { toast } = useToast();
 const { canEdit, canDelete, canTabel } = usePermission();
@@ -35,6 +36,11 @@ const activeKategoriId = ref<number | null>(null);
 const activeRowIndex = ref<number>(-1);
 const activeColIndex = ref<number>(-1);
 const tableRef = ref<HTMLElement | null>(null);
+
+// Bulk delete state
+const selectedRows = ref<number[]>([]);
+const deleting = ref(false);
+const showBulkDeleteDialog = ref(false);
 
 const props = defineProps<{
     template: {
@@ -270,6 +276,10 @@ const removeRow = (index: number) => {
         router.delete(`/laporan-keuangan/templates/${props.template.id}/data/${row.id}`, {
             onSuccess: () => {
                 tableData.value.splice(index, 1);
+                // Hapus dari selected jika ada
+                if (selectedRows.value.includes(row.id)) {
+                    selectedRows.value = selectedRows.value.filter(id => id !== row.id);
+                }
                 toast({ title: 'Data berhasil dihapus', variant: 'success' });
             },
             onError: () => {
@@ -280,6 +290,106 @@ const removeRow = (index: number) => {
         // Jika baru, langsung hapus dari array
         tableData.value.splice(index, 1);
         toast({ title: 'Baris dihapus', variant: 'success' });
+    }
+};
+
+// Toggle select row
+const toggleSelectRow = (rowId: number | undefined) => {
+    if (!rowId) return; // Skip jika row belum punya ID (baru dibuat)
+    
+    const index = selectedRows.value.indexOf(rowId);
+    if (index > -1) {
+        selectedRows.value.splice(index, 1);
+    } else {
+        selectedRows.value.push(rowId);
+    }
+};
+
+// Toggle select all rows
+const toggleSelectAll = () => {
+    // Hanya select rows yang sudah punya ID (sudah tersimpan di database)
+    const rowsWithId = tableData.value.filter(row => row.id).map(row => row.id!);
+    
+    if (selectedRows.value.length === rowsWithId.length) {
+        // Unselect all
+        selectedRows.value = [];
+    } else {
+        // Select all
+        selectedRows.value = [...rowsWithId];
+    }
+};
+
+// Check if row is selected
+const isRowSelected = (rowId: number | undefined) => {
+    if (!rowId) return false;
+    return selectedRows.value.includes(rowId);
+};
+
+// Check if all rows are selected
+const isAllSelected = computed(() => {
+    const rowsWithId = tableData.value.filter(row => row.id);
+    if (rowsWithId.length === 0) return false;
+    return selectedRows.value.length === rowsWithId.length && selectedRows.value.length > 0;
+});
+
+// Check if some rows are selected (indeterminate state)
+const isIndeterminate = computed(() => {
+    const rowsWithId = tableData.value.filter(row => row.id);
+    return selectedRows.value.length > 0 && selectedRows.value.length < rowsWithId.length;
+});
+
+// Open bulk delete confirmation dialog
+const openBulkDeleteDialog = () => {
+    if (selectedRows.value.length === 0) {
+        toast({ title: 'Pilih data yang akan dihapus', variant: 'destructive' });
+        return;
+    }
+    showBulkDeleteDialog.value = true;
+};
+
+// Bulk delete selected rows
+const bulkDeleteRows = async () => {
+    deleting.value = true;
+    const selectedCount = selectedRows.value.length;
+    const selectedIds = [...selectedRows.value];
+
+    try {
+        const response = await axios.post(
+            `/laporan-keuangan/templates/${props.template.id}/data/bulk-delete`,
+            { ids: selectedIds }
+        );
+
+        if (response.data.success) {
+            // Hapus rows dari tableData
+            tableData.value = tableData.value.filter(row => !row.id || !selectedIds.includes(row.id));
+            
+            // Clear selection
+            selectedRows.value = [];
+            
+            toast({ 
+                title: response.data.message || `${selectedCount} data berhasil dihapus`, 
+                variant: 'success' 
+            });
+            
+            // Close dialog
+            showBulkDeleteDialog.value = false;
+            
+            // Reload page untuk refresh data dari server
+            router.reload();
+        } else {
+            toast({ 
+                title: response.data.message || 'Gagal menghapus data', 
+                variant: 'destructive' 
+            });
+            showBulkDeleteDialog.value = false;
+        }
+    } catch (error: any) {
+        console.error('Bulk delete error:', error);
+        const message = error.response?.data?.message || error.message || 'Gagal menghapus data';
+        toast({ title: message, variant: 'destructive' });
+        showBulkDeleteDialog.value = false;
+    } finally {
+        deleting.value = false;
     }
 };
 
@@ -992,6 +1102,16 @@ onUnmounted(() => {
                     <p v-if="template.deskripsi" class="text-sm text-muted-foreground mt-1">{{ template.deskripsi }}</p>
                 </div>
                 <div class="flex gap-2">
+                    <Button 
+                        v-if="activeTab === 'uang-keluar' && canEditTabel && selectedRows.length > 0" 
+                        @click="openBulkDeleteDialog" 
+                        :disabled="deleting" 
+                        variant="destructive"
+                        class="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    >
+                        <Trash2 class="h-4 w-4 mr-2" />
+                        {{ deleting ? 'Menghapus...' : `Hapus (${selectedRows.length})` }}
+                    </Button>
                     <Button v-if="activeTab === 'uang-keluar' && canEditTabel" @click="saveAll" :disabled="saving" class="bg-primary text-primary-foreground hover:bg-primary/90">
                         <Save class="h-4 w-4 mr-2" />
                         {{ saving ? 'Menyimpan...' : 'Simpan Semua' }}
@@ -1036,7 +1156,19 @@ onUnmounted(() => {
                             <!-- Header -->
                             <thead>
                                 <tr class="bg-muted border-b border-border">
-                                    <th class="border-r border-border px-4 py-3 text-left text-sm font-semibold text-foreground sticky left-0 bg-muted z-10 min-w-[60px]">
+                                    <th v-if="canEditTabel" class="border-r border-border px-2 py-3 text-center text-sm font-semibold text-foreground sticky left-0 bg-muted z-10 min-w-[40px]">
+                                        <label class="relative inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-md border border-gray-500 dark:border-white/40">
+                                            <input
+                                                type="checkbox"
+                                                class="peer sr-only"
+                                                :checked="isAllSelected"
+                                                :indeterminate="isIndeterminate"
+                                                @change="toggleSelectAll"
+                                            />
+                                            <div class="bg-primary h-3 w-3 scale-0 transform rounded-sm transition-all peer-checked:scale-100"></div>
+                                        </label>
+                                    </th>
+                                    <th class="border-r border-border px-4 py-3 text-left text-sm font-semibold text-foreground min-w-[60px]" :class="canEditTabel ? 'sticky left-[40px] bg-muted z-10' : 'sticky left-0 bg-muted z-10'">
                                         No
                                     </th>
                                     <th class="border-r border-border px-4 py-3 text-left text-sm font-semibold text-foreground min-w-[120px]">
@@ -1061,7 +1193,7 @@ onUnmounted(() => {
                                     <!-- Kategori Header -->
                                     <tr class="bg-accent/50 border-b-2 border-border">
                                         <td
-                                            :colspan="canEditTabel ? sortedColumns.length + 3 : sortedColumns.length + 2"
+                                            :colspan="canEditTabel ? sortedColumns.length + 4 : sortedColumns.length + 2"
                                             class="px-4 py-3 font-bold text-accent-foreground sticky left-0 bg-accent/50 z-10"
                                         >
                                             <div class="flex items-center justify-between">
@@ -1088,10 +1220,38 @@ onUnmounted(() => {
                                                 :key="`${kategori.id}-${group.tanggal}-${rowIndexInGroup}`"
                                                 :data-row-index="tableData.indexOf(row)"
                                                 :data-kategori-id="kategori.id"
-                                                :class="(groupIndex + rowIndexInGroup) % 2 === 0 ? 'bg-card border-b border-border hover:bg-muted/50 transition-colors' : 'bg-background border-b border-border hover:bg-muted/50 transition-colors'"
+                                                :class="[
+                                                    (groupIndex + rowIndexInGroup) % 2 === 0 ? 'bg-card border-b border-border hover:bg-muted/50 transition-colors' : 'bg-background border-b border-border hover:bg-muted/50 transition-colors',
+                                                    isRowSelected(row.id) ? 'bg-primary/10 border-primary/20' : ''
+                                                ]"
                                                 @focusin="activeKategoriId = kategori.id"
                                             >
-                                                <td class="border-r border-border px-4 py-2 text-center text-sm text-foreground sticky left-0 bg-background z-10" :class="(groupIndex + rowIndexInGroup) % 2 === 0 ? 'bg-background' : 'bg-muted/30'">
+                                                <td v-if="canEditTabel" class="border-r border-border px-2 py-2 text-center sticky left-0 z-10" :class="[
+                                                    (groupIndex + rowIndexInGroup) % 2 === 0 ? 'bg-background' : 'bg-muted/30',
+                                                    isRowSelected(row.id) ? 'bg-primary/10' : ''
+                                                ]">
+                                                    <label v-if="row.id" class="relative inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-md border border-gray-500 dark:border-white/40">
+                                                        <input
+                                                            type="checkbox"
+                                                            class="peer sr-only"
+                                                            :checked="isRowSelected(row.id)"
+                                                            @change="() => toggleSelectRow(row.id)"
+                                                        />
+                                                        <svg
+                                                            class="text-primary h-4 w-4 scale-75 opacity-0 transition-all duration-200 peer-checked:scale-100 peer-checked:opacity-100"
+                                                            fill="none"
+                                                            stroke="currentColor"
+                                                            stroke-width="3"
+                                                            viewBox="0 0 24 24"
+                                                        >
+                                                            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                                                        </svg>
+                                                    </label>
+                                                </td>
+                                                <td class="border-r border-border px-4 py-2 text-center text-sm text-foreground z-10" :class="[
+                                                    (groupIndex + rowIndexInGroup) % 2 === 0 ? 'bg-background' : 'bg-muted/30',
+                                                    canEditTabel ? 'sticky left-[40px] bg-background' : 'sticky left-0 bg-background'
+                                                ]">
                                                     {{ getRowsForKategori(kategori.id).indexOf(row) + 1 }}
                                                 </td>
                                                 <td 
@@ -1238,7 +1398,7 @@ onUnmounted(() => {
                                         </tr>
                                             <!-- Tombol tambah baris di bawah setiap grup tanggal -->
                                             <tr v-if="canEditTabel" class="bg-muted/30 border-b border-border">
-                                                <td :colspan="sortedColumns.length + 3" class="px-4 py-2 bg-muted/30">
+                                                <td :colspan="sortedColumns.length + 4" class="px-4 py-2 bg-muted/30">
                                                     <Button
                                                         variant="ghost"
                                                         size="sm"
@@ -1256,7 +1416,7 @@ onUnmounted(() => {
                                     <!-- Empty state untuk kategori -->
                                     <tr v-else class="border-b border-border">
                                         <td
-                                            :colspan="canEditTabel ? sortedColumns.length + 3 : sortedColumns.length + 2"
+                                            :colspan="canEditTabel ? sortedColumns.length + 4 : sortedColumns.length + 2"
                                             class="px-4 py-8 text-center text-sm text-muted-foreground"
                                         >
                                             {{ canEditTabel ? 'Belum ada data. Klik "Tambah Tanggal Baru" untuk menambahkan data.' : 'Belum ada data.' }}
@@ -1265,7 +1425,7 @@ onUnmounted(() => {
                                     
                                     <!-- Total per kategori -->
                                     <tr v-if="getRowsForKategori(kategori.id).length > 0" class="bg-muted/50 border-t-2 border-border font-semibold">
-                                        <td class="border-r border-border px-4 py-3 text-right sticky left-0 bg-muted/50 z-10" :colspan="canEditTabel ? sortedColumns.length + 2 : sortedColumns.length + 1">
+                                        <td class="border-r border-border px-4 py-3 text-right sticky left-0 bg-muted/50 z-10" :colspan="canEditTabel ? sortedColumns.length + 3 : sortedColumns.length + 1">
                                             Total {{ kategori.nama_kategori }}:
                                         </td>
                                         <td class="border-r border-border px-4 py-3 text-right font-bold text-foreground">
@@ -1277,7 +1437,7 @@ onUnmounted(() => {
                                 
                                 <!-- Total semua kategori -->
                                 <tr v-if="sortedKategoris.length > 0 && getTotalSemuaKategori > 0" class="bg-primary/10 border-t-4 border-primary font-bold">
-                                    <td class="border-r border-border px-4 py-4 text-right sticky left-0 bg-primary/10 z-10" :colspan="canEditTabel ? sortedColumns.length + 2 : sortedColumns.length + 1">
+                                    <td class="border-r border-border px-4 py-4 text-right sticky left-0 bg-primary/10 z-10" :colspan="canEditTabel ? sortedColumns.length + 3 : sortedColumns.length + 1">
                                         TOTAL SEMUA KATEGORI:
                                     </td>
                                     <td class="border-r border-border px-4 py-4 text-right font-bold text-primary text-lg">
@@ -1289,7 +1449,7 @@ onUnmounted(() => {
                                 <!-- Jika tidak ada kategori -->
                                 <tr v-if="!sortedKategoris.length">
                                     <td
-                                        :colspan="canEditTabel ? sortedColumns.length + 3 : sortedColumns.length + 2"
+                                        :colspan="canEditTabel ? sortedColumns.length + 4 : sortedColumns.length + 2"
                                         class="px-4 py-8 text-center text-sm text-muted-foreground"
                                     >
                                         Template belum memiliki kategori. Silakan edit template terlebih dahulu.
@@ -1388,6 +1548,26 @@ onUnmounted(() => {
                         class="max-w-full max-h-[70vh] object-contain rounded"
                     />
                 </div>
+            </DialogContent>
+        </Dialog>
+
+        <!-- Bulk Delete Confirmation Dialog -->
+        <Dialog v-model:open="showBulkDeleteDialog">
+            <DialogContent>
+                <DialogHeader>
+                    <DialogTitle>Hapus data terpilih?</DialogTitle>
+                    <DialogDescription>
+                        Anda akan menghapus <strong>{{ selectedRows.length }}</strong> data yang dipilih. Tindakan ini tidak dapat dibatalkan.
+                    </DialogDescription>
+                </DialogHeader>
+                <DialogFooter>
+                    <Button variant="outline" @click="showBulkDeleteDialog = false" :disabled="deleting">
+                        Batal
+                    </Button>
+                    <Button variant="destructive" @click="bulkDeleteRows" :disabled="deleting">
+                        {{ deleting ? 'Menghapus...' : 'Ya, Hapus' }}
+                    </Button>
+                </DialogFooter>
             </DialogContent>
         </Dialog>
     </AppLayout>

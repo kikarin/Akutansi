@@ -76,11 +76,13 @@ Route::middleware(['auth', 'verified'])->prefix('laporan-keuangan')->group(funct
     Route::get('/templates/{id}/tabel', [LaporanTemplateController::class, 'tabel'])->name('laporan-templates.tabel');
     Route::post('/templates/{id}/data/save', [LaporanTemplateController::class, 'saveData'])->name('laporan-templates.data.save');
     Route::delete('/templates/{templateId}/data/{dataId}', [LaporanTemplateController::class, 'deleteData'])->name('laporan-templates.data.delete');
+    Route::post('/templates/{templateId}/data/bulk-delete', [LaporanTemplateController::class, 'bulkDeleteData'])->name('laporan-templates.data.bulk-delete');
     Route::post('/templates/destroy-selected', [LaporanTemplateController::class, 'destroy_selected'])->name('laporan-templates.destroy-selected');
     
     // Uang Masuk Routes
     Route::post('/templates/{id}/uang-masuk/save', [LaporanTemplateController::class, 'saveUangMasuk'])->name('laporan-templates.uang-masuk.save');
     Route::delete('/templates/{templateId}/uang-masuk/{uangMasukId}', [LaporanTemplateController::class, 'deleteUangMasuk'])->name('laporan-templates.uang-masuk.delete');
+    Route::post('/templates/{templateId}/uang-masuk/bulk-delete', [LaporanTemplateController::class, 'bulkDeleteUangMasuk'])->name('laporan-templates.uang-masuk.bulk-delete');
 });
 
 // Laporan Keuangan API Routes

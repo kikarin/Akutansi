@@ -266,6 +266,104 @@ class LaporanTemplateController extends Controller implements HasMiddleware
     }
     
     /**
+     * Bulk delete data laporan
+     */
+    public function bulkDeleteData(Request $request, $templateId)
+    {
+        // Check permission: hanya user dengan "Tabel" yang bisa delete data
+        if (!checkPermission("{$this->permission_main} Tabel")) {
+            abort(403, 'Unauthorized action.');
+        }
+        
+        $request->validate([
+            'ids' => 'required|array|min:1',
+            'ids.*' => 'required|integer',
+        ]);
+        
+        try {
+            DB::beginTransaction();
+            
+            $laporanDatas = LaporanData::whereIn('id', $request->ids)
+                ->where('laporan_template_id', $templateId)
+                ->get();
+            
+            if ($laporanDatas->count() !== count($request->ids)) {
+                DB::rollBack();
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Beberapa data tidak ditemukan atau tidak sesuai dengan template.',
+                ], 422);
+            }
+            
+            $deletedCount = LaporanData::whereIn('id', $request->ids)
+                ->where('laporan_template_id', $templateId)
+                ->delete();
+            
+            DB::commit();
+            
+            return response()->json([
+                'success' => true,
+                'message' => "{$deletedCount} data berhasil dihapus.",
+            ]);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal menghapus data: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+    
+    /**
+     * Bulk delete data uang masuk
+     */
+    public function bulkDeleteUangMasuk(Request $request, $templateId)
+    {
+        // Check permission: hanya user dengan "Tabel" yang bisa delete uang masuk
+        if (!checkPermission("{$this->permission_main} Tabel")) {
+            abort(403, 'Unauthorized action.');
+        }
+        
+        $request->validate([
+            'ids' => 'required|array|min:1',
+            'ids.*' => 'required|integer',
+        ]);
+        
+        try {
+            DB::beginTransaction();
+            
+            $uangMasukDatas = LaporanUangMasuk::whereIn('id', $request->ids)
+                ->where('laporan_template_id', $templateId)
+                ->get();
+            
+            if ($uangMasukDatas->count() !== count($request->ids)) {
+                DB::rollBack();
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Beberapa data tidak ditemukan atau tidak sesuai dengan template.',
+                ], 422);
+            }
+            
+            $deletedCount = LaporanUangMasuk::whereIn('id', $request->ids)
+                ->where('laporan_template_id', $templateId)
+                ->delete();
+            
+            DB::commit();
+            
+            return response()->json([
+                'success' => true,
+                'message' => "{$deletedCount} data berhasil dihapus.",
+            ]);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal menghapus data: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+    
+    /**
      * Override destroy method untuk handle JSON response dan route name yang benar
      */
     public function destroy($id)
