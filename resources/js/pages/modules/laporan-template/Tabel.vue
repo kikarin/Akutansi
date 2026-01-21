@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import AppLayout from '@/layouts/AppLayout.vue';
 import { type BreadcrumbItem } from '@/types';
 import { Head, router } from '@inertiajs/vue3';
-import { ArrowLeft, Plus, Save, Trash2, X, Download, TrendingDown, TrendingUp, Wallet } from 'lucide-vue-next';
+import { ArrowLeft, Plus, Save, Trash2, X, Download, TrendingDown, TrendingUp, Wallet, Send, CheckCircle2, XCircle, FileText } from 'lucide-vue-next';
 import { computed, ref, onMounted, onUnmounted, nextTick } from 'vue';
 import { useToast } from '@/components/ui/toast/useToast';
 import TabsContainer from '../base-page/TabsContainer.vue';
@@ -15,7 +15,7 @@ import { usePermission } from '@/composables/usePermission';
 import axios from 'axios';
 
 const { toast } = useToast();
-const { canEdit, canDelete, canTabel } = usePermission();
+const { canEdit, canDelete, canTabel, canInputUang, canApprove, canReject, canRekap } = usePermission();
 
 // Check if user can edit tabel (has Tabel permission)
 const canEditTabel = computed(() => canTabel.value);
@@ -71,9 +71,26 @@ const props = defineProps<{
         tanggal_transaksi: string;
         data_json: Record<string, any>;
         keterangan?: string;
+        status?: 'draft' | 'pending' | 'approved' | 'rejected';
+        submitted_at?: string;
+        approved_at?: string;
+        rejected_at?: string;
+        rejection_reason?: string;
         laporan_kategori?: {
             id: number;
             nama_kategori: string;
+        };
+        created_by_user?: {
+            id: number;
+            name: string;
+        };
+        approved_by_user?: {
+            id: number;
+            name: string;
+        };
+        rejected_by_user?: {
+            id: number;
+            name: string;
         };
     }>;
     uang_masuk_datas?: Array<{
@@ -122,6 +139,23 @@ interface TableRow {
     tanggal_transaksi: string;
     data_json: Record<string, any>;
     isNew?: boolean; // Flag untuk baris baru
+    status?: 'draft' | 'pending' | 'approved' | 'rejected';
+    submitted_at?: string;
+    approved_at?: string;
+    rejected_at?: string;
+    rejection_reason?: string;
+    created_by_user?: {
+        id: number;
+        name: string;
+    };
+    approved_by_user?: {
+        id: number;
+        name: string;
+    };
+    rejected_by_user?: {
+        id: number;
+        name: string;
+    };
 }
 
 // Format tanggal untuk input (YYYY-MM-DD) - HARUS DITEMPATKAN SEBELUM DIGUNAKAN
@@ -151,6 +185,14 @@ if (props.laporan_datas && props.laporan_datas.length > 0) {
         tanggal_transaksi: formatDateForInput(data.tanggal_transaksi) || new Date().toISOString().split('T')[0],
         data_json: { ...data.data_json },
         isNew: false,
+        status: data.status || 'draft',
+        submitted_at: data.submitted_at,
+        approved_at: data.approved_at,
+        rejected_at: data.rejected_at,
+        rejection_reason: data.rejection_reason,
+        created_by_user: data.created_by_user,
+        approved_by_user: data.approved_by_user,
+        rejected_by_user: data.rejected_by_user,
     }));
 }
 
@@ -277,7 +319,7 @@ const removeRow = (index: number) => {
             onSuccess: () => {
                 tableData.value.splice(index, 1);
                 // Hapus dari selected jika ada
-                if (selectedRows.value.includes(row.id)) {
+                if (row.id && selectedRows.value.includes(row.id)) {
                     selectedRows.value = selectedRows.value.filter(id => id !== row.id);
                 }
                 toast({ title: 'Data berhasil dihapus', variant: 'success' });
@@ -507,6 +549,147 @@ const saveAll = async () => {
             saving.value = false;
         },
     });
+};
+
+// Submit data untuk approval
+const submitting = ref(false);
+const submitData = async () => {
+    if (!canInputUang.value) {
+        toast({ title: 'Anda tidak memiliki permission untuk submit', variant: 'destructive' });
+        return;
+    }
+
+    submitting.value = true;
+    
+    const dataToSave = tableData.value.map((row) => {
+        let tanggalTransaksi = row.tanggal_transaksi;
+        if (!tanggalTransaksi || tanggalTransaksi === '') {
+            tanggalTransaksi = new Date().toISOString().split('T')[0];
+        }
+        
+        return {
+            id: row.id || null,
+            laporan_template_id: props.template.id,
+            laporan_kategori_id: row.laporan_kategori_id,
+            tanggal_transaksi: tanggalTransaksi,
+            data_json: row.data_json || {},
+        };
+    });
+    
+    router.post(`/laporan-keuangan/templates/${props.template.id}/submit-data`, {
+        data: dataToSave,
+    }, {
+        onSuccess: () => {
+            toast({ title: 'Pengajuan berhasil dikirim', variant: 'success' });
+            router.reload();
+        },
+        onError: (errors) => {
+            console.error('Error submitting:', errors);
+            toast({ title: 'Gagal mengirim pengajuan', variant: 'destructive' });
+        },
+        onFinish: () => {
+            submitting.value = false;
+        },
+    });
+};
+
+// Approve data
+const approving = ref<number | null>(null);
+const approveData = async (dataId: number) => {
+    if (!canApprove.value) {
+        toast({ title: 'Anda tidak memiliki permission untuk approve', variant: 'destructive' });
+        return;
+    }
+
+    approving.value = dataId;
+    
+    router.post(`/laporan-keuangan/templates/${props.template.id}/approve-data/${dataId}`, {}, {
+        onSuccess: () => {
+            toast({ title: 'Pengajuan berhasil disetujui', variant: 'success' });
+            router.reload();
+        },
+        onError: (errors) => {
+            console.error('Error approving:', errors);
+            toast({ title: 'Gagal menyetujui pengajuan', variant: 'destructive' });
+        },
+        onFinish: () => {
+            approving.value = null;
+        },
+    });
+};
+
+// Reject data
+const rejecting = ref<number | null>(null);
+const showRejectDialog = ref(false);
+const rejectReason = ref('');
+const selectedRejectId = ref<number | null>(null);
+
+const openRejectDialog = (dataId: number) => {
+    if (!canReject.value) {
+        toast({ title: 'Anda tidak memiliki permission untuk reject', variant: 'destructive' });
+        return;
+    }
+    selectedRejectId.value = dataId;
+    rejectReason.value = '';
+    showRejectDialog.value = true;
+};
+
+const rejectData = async () => {
+    if (!selectedRejectId.value || !rejectReason.value.trim()) {
+        toast({ title: 'Alasan penolakan wajib diisi', variant: 'destructive' });
+        return;
+    }
+
+    rejecting.value = selectedRejectId.value;
+    
+    router.post(`/laporan-keuangan/templates/${props.template.id}/reject-data/${selectedRejectId.value}`, {
+        rejection_reason: rejectReason.value.trim(),
+    }, {
+        onSuccess: () => {
+            toast({ title: 'Pengajuan ditolak', variant: 'success' });
+            showRejectDialog.value = false;
+            rejectReason.value = '';
+            selectedRejectId.value = null;
+            router.reload();
+        },
+        onError: (errors) => {
+            console.error('Error rejecting:', errors);
+            toast({ title: 'Gagal menolak pengajuan', variant: 'destructive' });
+        },
+        onFinish: () => {
+            rejecting.value = null;
+        },
+    });
+};
+
+// Get status badge color
+const getStatusBadgeClass = (status?: string) => {
+    switch (status) {
+        case 'approved':
+            return 'bg-green-100 text-green-800 border-green-200';
+        case 'rejected':
+            return 'bg-red-100 text-red-800 border-red-200';
+        case 'pending':
+            return 'bg-yellow-100 text-yellow-800 border-yellow-200';
+        case 'draft':
+        default:
+            return 'bg-gray-100 text-gray-800 border-gray-200';
+    }
+};
+
+// Get status label
+const getStatusLabel = (status?: string) => {
+    switch (status) {
+        case 'approved':
+            return 'Disetujui';
+        case 'rejected':
+            return 'Ditolak';
+        case 'pending':
+            return 'Menunggu';
+        case 'draft':
+        default:
+            return 'Draft';
+    }
 };
 
 // Format value untuk display (non-editable)
@@ -1116,6 +1299,10 @@ onUnmounted(() => {
                         <Save class="h-4 w-4 mr-2" />
                         {{ saving ? 'Menyimpan...' : 'Simpan Semua' }}
                     </Button>
+                    <Button v-if="canRekap" @click="router.visit(`/laporan-keuangan/templates/${template.id}/rekap`)" variant="outline" class="border-purple-600 text-purple-600 hover:bg-purple-50 hover:text-purple-700">
+                        <FileText class="h-4 w-4 mr-2" />
+                        Rekap
+                    </Button>
                     <Button v-if="activeTab === 'uang-keluar'" @click="exportToExcel" :disabled="exporting" variant="outline" class="border-green-600 text-green-600 hover:bg-green-50 hover:text-green-700">
                         <Download class="h-4 w-4 mr-2" />
                         {{ exporting ? 'Exporting...' : 'Export Excel' }}
@@ -1151,12 +1338,13 @@ onUnmounted(() => {
                     <CardTitle class="text-xl text-card-foreground">Tabel Laporan</CardTitle>
                 </CardHeader>
                 <CardContent class="p-0">
-                    <div class="overflow-x-auto">
-                        <table ref="tableRef" class="w-full border-collapse">
+                    <div class="overflow-x-auto relative -mx-4 md:mx-0">
+                        <div class="min-w-full inline-block">
+                            <table ref="tableRef" class="w-full border-collapse min-w-full">
                             <!-- Header -->
                             <thead>
                                 <tr class="bg-muted border-b border-border">
-                                    <th v-if="canEditTabel" class="border-r border-border px-2 py-3 text-center text-sm font-semibold text-foreground sticky left-0 bg-muted z-10 min-w-[40px]">
+                                    <th v-if="canEditTabel" class="border-r border-border px-2 py-3 text-center text-sm font-semibold text-foreground sticky left-0 bg-muted z-50" style="position: sticky; left: 0; min-width: 48px; width: 48px;">
                                         <label class="relative inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-md border border-gray-500 dark:border-white/40">
                                             <input
                                                 type="checkbox"
@@ -1168,7 +1356,7 @@ onUnmounted(() => {
                                             <div class="bg-primary h-3 w-3 scale-0 transform rounded-sm transition-all peer-checked:scale-100"></div>
                                         </label>
                                     </th>
-                                    <th class="border-r border-border px-4 py-3 text-left text-sm font-semibold text-foreground min-w-[60px]" :class="canEditTabel ? 'sticky left-[40px] bg-muted z-10' : 'sticky left-0 bg-muted z-10'">
+                                    <th class="border-r border-border px-4 py-3 text-left text-sm font-semibold text-foreground sticky z-50" :class="canEditTabel ? 'bg-muted' : 'bg-muted'" :style="canEditTabel ? 'position: sticky; left: 48px; min-width: 70px; width: 70px;' : 'position: sticky; left: 0; min-width: 70px; width: 70px;'">
                                         No
                                     </th>
                                     <th class="border-r border-border px-4 py-3 text-left text-sm font-semibold text-foreground min-w-[120px]">
@@ -1177,12 +1365,12 @@ onUnmounted(() => {
                                     <th
                                         v-for="column in sortedColumns"
                                         :key="column.id"
-                                        class="border-r border-border px-4 py-3 text-left text-sm font-semibold text-foreground min-w-[150px]"
+                                        class="border-r border-border px-4 py-3 text-left text-sm font-semibold text-foreground min-w-[150px] whitespace-nowrap"
                                     >
                                         {{ column.label_column }}
                                         <span v-if="column.is_required" class="text-destructive ml-1">*</span>
                                     </th>
-                                    <th v-if="canEditTabel" class="px-4 py-3 text-center text-sm font-semibold text-foreground min-w-[80px] sticky right-0 bg-muted z-10">
+                                    <th v-if="canEditTabel" class="px-4 py-3 text-center text-sm font-semibold text-foreground sticky right-0 bg-muted z-50" style="position: sticky; right: 0; min-width: 80px; width: 80px;">
                                         Aksi
                                     </th>
                                 </tr>
@@ -1194,7 +1382,8 @@ onUnmounted(() => {
                                     <tr class="bg-accent/50 border-b-2 border-border">
                                         <td
                                             :colspan="canEditTabel ? sortedColumns.length + 4 : sortedColumns.length + 2"
-                                            class="px-4 py-3 font-bold text-accent-foreground sticky left-0 bg-accent/50 z-10"
+                                            class="px-4 py-3 font-bold text-accent-foreground sticky left-0 bg-accent/50 z-50"
+                                            style="position: sticky; left: 0;"
                                         >
                                             <div class="flex items-center justify-between">
                                                 <span>{{ kategori.nama_kategori }}</span>
@@ -1226,8 +1415,8 @@ onUnmounted(() => {
                                                 ]"
                                                 @focusin="activeKategoriId = kategori.id"
                                             >
-                                                <td v-if="canEditTabel" class="border-r border-border px-2 py-2 text-center sticky left-0 z-10" :class="[
-                                                    (groupIndex + rowIndexInGroup) % 2 === 0 ? 'bg-background' : 'bg-muted/30',
+                                                <td v-if="canEditTabel" class="border-r border-border px-2 py-2 text-center sticky left-0 z-40" :style="'position: sticky; left: 0; min-width: 48px; width: 48px;'" :class="[
+                                                    (groupIndex + rowIndexInGroup) % 2 === 0 ? 'bg-card' : 'bg-muted/30',
                                                     isRowSelected(row.id) ? 'bg-primary/10' : ''
                                                 ]">
                                                     <label v-if="row.id" class="relative inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-md border border-gray-500 dark:border-white/40">
@@ -1248,9 +1437,8 @@ onUnmounted(() => {
                                                         </svg>
                                                     </label>
                                                 </td>
-                                                <td class="border-r border-border px-4 py-2 text-center text-sm text-foreground z-10" :class="[
-                                                    (groupIndex + rowIndexInGroup) % 2 === 0 ? 'bg-background' : 'bg-muted/30',
-                                                    canEditTabel ? 'sticky left-[40px] bg-background' : 'sticky left-0 bg-background'
+                                                <td class="border-r border-border px-4 py-2 text-center text-sm text-foreground sticky z-40" :style="canEditTabel ? 'position: sticky; left: 48px; min-width: 70px; width: 70px;' : 'position: sticky; left: 0; min-width: 70px; width: 70px;'" :class="[
+                                                    (groupIndex + rowIndexInGroup) % 2 === 0 ? 'bg-card' : 'bg-muted/30'
                                                 ]">
                                                     {{ getRowsForKategori(kategori.id).indexOf(row) + 1 }}
                                                 </td>
@@ -1385,7 +1573,7 @@ onUnmounted(() => {
                                                     :placeholder="`Masukkan ${column.label_column}`"
                                                 />
                                             </td>
-                                            <td v-if="canEditTabel" class="px-2 py-2 text-center sticky right-0 z-10" :class="(groupIndex + rowIndexInGroup) % 2 === 0 ? 'bg-background' : 'bg-muted/30'">
+                                            <td v-if="canEditTabel" class="px-2 py-2 text-center sticky right-0 z-40" style="position: sticky; right: 0; min-width: 80px; width: 80px;" :class="(groupIndex + rowIndexInGroup) % 2 === 0 ? 'bg-card' : 'bg-muted/30'">
                                                 <Button
                                                     variant="ghost"
                                                     size="sm"
@@ -1425,25 +1613,25 @@ onUnmounted(() => {
                                     
                                     <!-- Total per kategori -->
                                     <tr v-if="getRowsForKategori(kategori.id).length > 0" class="bg-muted/50 border-t-2 border-border font-semibold">
-                                        <td class="border-r border-border px-4 py-3 text-right sticky left-0 bg-muted/50 z-10" :colspan="canEditTabel ? sortedColumns.length + 3 : sortedColumns.length + 1">
+                                        <td class="border-r border-border px-4 py-3 text-right sticky left-0 bg-muted/50 z-50" :style="'position: sticky; left: 0;'" :colspan="canEditTabel ? sortedColumns.length + 3 : sortedColumns.length + 1">
                                             Total {{ kategori.nama_kategori }}:
                                         </td>
-                                        <td class="border-r border-border px-4 py-3 text-right font-bold text-foreground">
+                                        <td class="border-r border-border px-4 py-3 text-right font-bold text-foreground whitespace-nowrap">
                                             {{ formatCurrencyDisplay(getTotalPerKategori(kategori.id)) }}
                                         </td>
-                                        <td v-if="canEditTabel" class="px-4 py-3 sticky right-0 bg-muted/50 z-10"></td>
+                                        <td v-if="canEditTabel" class="px-4 py-3 sticky right-0 bg-muted/50 z-50" style="position: sticky; right: 0; min-width: 80px; width: 80px;"></td>
                                     </tr>
                                 </template>
                                 
                                 <!-- Total semua kategori -->
                                 <tr v-if="sortedKategoris.length > 0 && getTotalSemuaKategori > 0" class="bg-primary/10 border-t-4 border-primary font-bold">
-                                    <td class="border-r border-border px-4 py-4 text-right sticky left-0 bg-primary/10 z-10" :colspan="canEditTabel ? sortedColumns.length + 3 : sortedColumns.length + 1">
+                                    <td class="border-r border-border px-4 py-4 text-right sticky left-0 bg-primary/10 z-50" :style="'position: sticky; left: 0;'" :colspan="canEditTabel ? sortedColumns.length + 3 : sortedColumns.length + 1">
                                         TOTAL SEMUA KATEGORI:
                                     </td>
-                                    <td class="border-r border-border px-4 py-4 text-right font-bold text-primary text-lg">
+                                    <td class="border-r border-border px-4 py-4 text-right font-bold text-primary text-lg whitespace-nowrap">
                                         {{ formatCurrencyDisplay(getTotalSemuaKategori) }}
                                     </td>
-                                    <td v-if="canEditTabel" class="px-4 py-4 sticky right-0 bg-primary/10 z-10"></td>
+                                    <td v-if="canEditTabel" class="px-4 py-4 sticky right-0 bg-primary/10 z-50" style="position: sticky; right: 0; min-width: 80px; width: 80px;"></td>
                                 </tr>
 
                                 <!-- Jika tidak ada kategori -->
@@ -1457,6 +1645,7 @@ onUnmounted(() => {
                                 </tr>
                             </tbody>
                         </table>
+                        </div>
                     </div>
                 </CardContent>
             </Card>
@@ -1566,6 +1755,35 @@ onUnmounted(() => {
                     </Button>
                     <Button variant="destructive" @click="bulkDeleteRows" :disabled="deleting">
                         {{ deleting ? 'Menghapus...' : 'Ya, Hapus' }}
+                    </Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
+
+        <!-- Reject Dialog -->
+        <Dialog v-model:open="showRejectDialog">
+            <DialogContent>
+                <DialogHeader>
+                    <DialogTitle>Tolak Pengajuan</DialogTitle>
+                    <DialogDescription>
+                        Silakan masukkan alasan penolakan pengajuan ini. Alasan ini akan dilihat oleh user yang mengajukan.
+                    </DialogDescription>
+                </DialogHeader>
+                <div class="space-y-4 py-4">
+                    <div>
+                        <label class="text-sm font-medium text-foreground mb-2 block">Alasan Penolakan *</label>
+                        <textarea
+                            v-model="rejectReason"
+                            rows="4"
+                            class="w-full px-3 py-2 border border-border rounded-md focus:outline-none focus:ring-2 focus:ring-ring"
+                            placeholder="Masukkan alasan penolakan..."
+                        ></textarea>
+                    </div>
+                </div>
+                <DialogFooter>
+                    <Button variant="outline" @click="showRejectDialog = false">Batal</Button>
+                    <Button variant="destructive" @click="rejectData" :disabled="rejecting || !rejectReason.trim()">
+                        {{ rejecting ? 'Menolak...' : 'Tolak' }}
                     </Button>
                 </DialogFooter>
             </DialogContent>

@@ -1,7 +1,7 @@
 import { usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
 
-type PermissionType = 'Add' | 'Edit' | 'Delete' | 'Detail' | 'Tabel' | 'View Tabel';
+type PermissionType = 'Add' | 'Edit' | 'Delete' | 'Detail' | 'Tabel' | 'View Tabel' | 'Input Uang' | 'Approve' | 'Reject' | 'Rekap';
 
 export function usePermission() {
     const page = usePage();
@@ -35,6 +35,10 @@ export function usePermission() {
     const canDetail = computed(() => hasPermission('Detail'));
     const canTabel = computed(() => hasPermission('Tabel'));
     const canViewTabel = computed(() => hasPermission('View Tabel'));
+    const canInputUang = computed(() => hasPermission('Input Uang'));
+    const canApprove = computed(() => hasPermission('Approve'));
+    const canReject = computed(() => hasPermission('Reject'));
+    const canRekap = computed(() => hasPermission('Rekap'));
 
     return {
         can,
@@ -47,6 +51,10 @@ export function usePermission() {
         canDetail,
         canTabel,
         canViewTabel,
+        canInputUang,
+        canApprove,
+        canReject,
+        canRekap,
     };
 }
 

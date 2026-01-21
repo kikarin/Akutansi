@@ -23,11 +23,21 @@ class LaporanData extends Model
         'tanggal_transaksi',
         'data_json',
         'keterangan',
+        'status',
+        'approved_by',
+        'rejected_by',
+        'approved_at',
+        'rejected_at',
+        'rejection_reason',
+        'submitted_at',
     ];
     
     protected $casts = [
         'tanggal_transaksi' => 'date',
         'data_json' => 'array', // Auto cast JSON
+        'approved_at' => 'datetime',
+        'rejected_at' => 'datetime',
+        'submitted_at' => 'datetime',
     ];
 
     public function getActivitylogOptions(): LogOptions
@@ -52,6 +62,16 @@ class LaporanData extends Model
     public function created_by_user()
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+    
+    public function approved_by_user()
+    {
+        return $this->belongsTo(User::class, 'approved_by');
+    }
+    
+    public function rejected_by_user()
+    {
+        return $this->belongsTo(User::class, 'rejected_by');
     }
     
     // Helper untuk mendapatkan nilai kolom tertentu

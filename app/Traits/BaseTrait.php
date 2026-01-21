@@ -365,6 +365,10 @@ trait BaseTrait
             'Detail' => false,
             'Tabel' => false,
             'View Tabel' => false,
+            'Input Uang' => false,
+            'Approve' => false,
+            'Reject' => false,
+            'Rekap' => false,
         ];
         
         if (!Auth::check() || !Auth::user()->current_role_id) {
@@ -379,6 +383,10 @@ trait BaseTrait
                 'Detail'     => checkPermission("{$permissionMain} Detail"),
                 'Tabel'      => checkPermission("{$permissionMain} Tabel"),
                 'View Tabel' => checkPermission("{$permissionMain} View Tabel"),
+                'Input Uang' => checkPermission("{$permissionMain} Input Uang"),
+                'Approve'    => checkPermission("{$permissionMain} Approve"),
+                'Reject'     => checkPermission("{$permissionMain} Reject"),
+                'Rekap'      => checkPermission("{$permissionMain} Rekap"),
             ],
         ];
     }

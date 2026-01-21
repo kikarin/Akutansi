@@ -21,11 +21,21 @@ class LaporanUangMasuk extends Model
         'keterangan',
         'jumlah',
         'foto',
+        'status',
+        'approved_by',
+        'rejected_by',
+        'approved_at',
+        'rejected_at',
+        'rejection_reason',
+        'submitted_at',
     ];
     
     protected $casts = [
         'tanggal_transaksi' => 'date',
         'jumlah' => 'decimal:2',
+        'approved_at' => 'datetime',
+        'rejected_at' => 'datetime',
+        'submitted_at' => 'datetime',
     ];
 
     public function getActivitylogOptions(): LogOptions
@@ -50,6 +60,16 @@ class LaporanUangMasuk extends Model
     public function updated_by_user()
     {
         return $this->belongsTo(User::class, 'updated_by');
+    }
+    
+    public function approved_by_user()
+    {
+        return $this->belongsTo(User::class, 'approved_by');
+    }
+    
+    public function rejected_by_user()
+    {
+        return $this->belongsTo(User::class, 'rejected_by');
     }
 }
 

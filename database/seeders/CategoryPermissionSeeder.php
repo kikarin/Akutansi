@@ -43,7 +43,14 @@ class CategoryPermissionSeeder extends Seeder
             [
                 'name'              => 'Laporan Template',
                 'permission'        => 'CRUD',
-                'permission_common' => ['Laporan Template Tabel', 'Laporan Template View Tabel'],
+                'permission_common' => [
+                    'Laporan Template Tabel',
+                    'Laporan Template View Tabel',
+                    'Laporan Template Input Uang',
+                    'Laporan Template Approve',
+                    'Laporan Template Reject',
+                    'Laporan Template Rekap',
+                ],
             ],
         ];
 

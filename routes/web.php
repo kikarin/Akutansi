@@ -83,6 +83,25 @@ Route::middleware(['auth', 'verified'])->prefix('laporan-keuangan')->group(funct
     Route::post('/templates/{id}/uang-masuk/save', [LaporanTemplateController::class, 'saveUangMasuk'])->name('laporan-templates.uang-masuk.save');
     Route::delete('/templates/{templateId}/uang-masuk/{uangMasukId}', [LaporanTemplateController::class, 'deleteUangMasuk'])->name('laporan-templates.uang-masuk.delete');
     Route::post('/templates/{templateId}/uang-masuk/bulk-delete', [LaporanTemplateController::class, 'bulkDeleteUangMasuk'])->name('laporan-templates.uang-masuk.bulk-delete');
+    
+    // Submit Pengajuan Routes
+    Route::post('/templates/{id}/submit-data', [LaporanTemplateController::class, 'submitData'])->name('laporan-templates.submit-data');
+    Route::post('/templates/{id}/submit-uang-masuk', [LaporanTemplateController::class, 'submitUangMasuk'])->name('laporan-templates.submit-uang-masuk');
+    
+    // Approval Routes
+    Route::get('/templates/{id}/approval', [LaporanTemplateController::class, 'approval'])->name('laporan-templates.approval');
+    Route::post('/templates/{templateId}/approve-data/{dataId}', [LaporanTemplateController::class, 'approveData'])->name('laporan-templates.approve-data');
+    Route::post('/templates/{templateId}/reject-data/{dataId}', [LaporanTemplateController::class, 'rejectData'])->name('laporan-templates.reject-data');
+    Route::post('/templates/{templateId}/bulk-approve-data', [LaporanTemplateController::class, 'bulkApproveData'])->name('laporan-templates.bulk-approve-data');
+    Route::post('/templates/{templateId}/bulk-reject-data', [LaporanTemplateController::class, 'bulkRejectData'])->name('laporan-templates.bulk-reject-data');
+    Route::post('/templates/{templateId}/approve-uang-masuk/{uangMasukId}', [LaporanTemplateController::class, 'approveUangMasuk'])->name('laporan-templates.approve-uang-masuk');
+    Route::post('/templates/{templateId}/reject-uang-masuk/{uangMasukId}', [LaporanTemplateController::class, 'rejectUangMasuk'])->name('laporan-templates.reject-uang-masuk');
+    
+    // Rekap Route
+    Route::get('/templates/{id}/rekap', [LaporanTemplateController::class, 'rekap'])->name('laporan-templates.rekap');
+    
+    // Form Pengajuan Route (untuk users)
+    Route::get('/templates/{id}/pengajuan', [LaporanTemplateController::class, 'pengajuan'])->name('laporan-templates.pengajuan');
 });
 
 // Laporan Keuangan API Routes

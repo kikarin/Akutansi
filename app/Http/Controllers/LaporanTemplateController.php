@@ -82,10 +82,19 @@ class LaporanTemplateController extends Controller implements HasMiddleware
         
         $template = $this->repository->getById($id);
         
-        // Ambil semua data laporan untuk template ini tanpa sorting di database
-        // Sorting dilakukan di PHP untuk menghindari MySQL sort buffer memory issue
-        $laporanDatas = LaporanData::with(['laporan_kategori'])
+        // Hanya tampilkan data yang sudah approved atau null (data yang dibuat langsung admin tanpa pengajuan)
+        // Data dengan status pending atau rejected tidak ditampilkan di tabel
+        $laporanDatas = LaporanData::with([
+            'laporan_kategori',
+            'created_by_user:id,name',
+            'approved_by_user:id,name',
+            'rejected_by_user:id,name'
+        ])
             ->where('laporan_template_id', $id)
+            ->where(function($query) {
+                $query->whereNull('status')
+                      ->orWhere('status', 'approved');
+            })
             ->get();
         
         // Sort di PHP untuk menghindari MySQL sort buffer issue
@@ -97,8 +106,17 @@ class LaporanTemplateController extends Controller implements HasMiddleware
         // Group by kategori
         $groupedByKategori = $laporanDatas->groupBy('laporan_kategori_id');
         
-        // Ambil data uang masuk
-        $uangMasukDatas = LaporanUangMasuk::where('laporan_template_id', $id)
+        // Ambil data uang masuk (hanya yang sudah approved atau null)
+        $uangMasukDatas = LaporanUangMasuk::with([
+            'created_by_user:id,name',
+            'approved_by_user:id,name',
+            'rejected_by_user:id,name'
+        ])
+            ->where('laporan_template_id', $id)
+            ->where(function($query) {
+                $query->whereNull('status')
+                      ->orWhere('status', 'approved');
+            })
             ->orderBy('tanggal_transaksi')
             ->get();
         
@@ -363,6 +381,418 @@ class LaporanTemplateController extends Controller implements HasMiddleware
         }
     }
     
+    /**
+     * Submit pengajuan data laporan oleh user
+     */
+    public function submitData(Request $request, $id)
+    {
+        // Check permission: user harus punya "Input Uang"
+        if (!checkPermission("{$this->permission_main} Input Uang")) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $request->validate([
+            'data' => 'required|array',
+            'data.*.laporan_kategori_id' => 'required|exists:laporan_kategoris,id',
+            'data.*.tanggal_transaksi' => 'required|date',
+            'data.*.data_json' => 'required|array',
+        ]);
+
+        try {
+            DB::beginTransaction();
+            
+            foreach ($request->data as $dataItem) {
+                $tanggalTransaksi = $dataItem['tanggal_transaksi'] ?? null;
+                if (!$tanggalTransaksi || $tanggalTransaksi === '') {
+                    $tanggalTransaksi = now()->format('Y-m-d');
+                }
+                
+                $dataToSave = [
+                    'laporan_template_id' => $id,
+                    'laporan_kategori_id' => $dataItem['laporan_kategori_id'],
+                    'tanggal_transaksi' => $tanggalTransaksi,
+                    'data_json' => $dataItem['data_json'] ?? [],
+                    'status' => 'pending',
+                    'submitted_at' => now(),
+                ];
+                
+                if (isset($dataItem['id']) && $dataItem['id']) {
+                    $laporanData = LaporanData::findOrFail($dataItem['id']);
+                    $laporanData->update($dataToSave);
+                } else {
+                    LaporanData::create($dataToSave);
+                }
+            }
+            
+            DB::commit();
+            
+            return redirect()->back()->with('success', 'Pengajuan data berhasil dikirim');
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return redirect()->back()->withErrors(['error' => 'Gagal mengirim pengajuan: ' . $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Submit pengajuan uang masuk oleh user
+     */
+    public function submitUangMasuk(Request $request, $id)
+    {
+        // Check permission: user harus punya "Input Uang"
+        if (!checkPermission("{$this->permission_main} Input Uang")) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $request->validate([
+            'data' => 'required|array',
+            'data.*.tanggal_transaksi' => 'required|date',
+            'data.*.keterangan' => 'nullable|string',
+            'data.*.jumlah' => 'required|numeric|min:0',
+            'data.*.foto' => 'nullable|string',
+        ]);
+
+        try {
+            DB::beginTransaction();
+            
+            foreach ($request->data as $dataItem) {
+                $tanggalTransaksi = $dataItem['tanggal_transaksi'] ?? null;
+                if (!$tanggalTransaksi || $tanggalTransaksi === '') {
+                    $tanggalTransaksi = now()->format('Y-m-d');
+                }
+                
+                $dataToSave = [
+                    'laporan_template_id' => $id,
+                    'tanggal_transaksi' => $tanggalTransaksi,
+                    'keterangan' => $dataItem['keterangan'] ?? '',
+                    'jumlah' => $dataItem['jumlah'] ?? 0,
+                    'foto' => $dataItem['foto'] ?? null,
+                    'status' => 'pending',
+                    'submitted_at' => now(),
+                ];
+                
+                if (isset($dataItem['id']) && $dataItem['id']) {
+                    $uangMasuk = LaporanUangMasuk::findOrFail($dataItem['id']);
+                    $uangMasuk->update($dataToSave);
+                } else {
+                    LaporanUangMasuk::create($dataToSave);
+                }
+            }
+            
+            DB::commit();
+            
+            return redirect()->back()->with('success', 'Pengajuan uang masuk berhasil dikirim');
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return redirect()->back()->withErrors(['error' => 'Gagal mengirim pengajuan: ' . $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Approve pengajuan data laporan oleh admin
+     */
+    public function approveData($templateId, $dataId)
+    {
+        // Check permission: admin harus punya "Approve"
+        if (!checkPermission("{$this->permission_main} Approve")) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        try {
+            $laporanData = LaporanData::findOrFail($dataId);
+            
+            if ($laporanData->laporan_template_id != $templateId) {
+                return redirect()->back()->withErrors(['error' => 'Data tidak ditemukan']);
+            }
+            
+            if ($laporanData->status !== 'pending') {
+                return redirect()->back()->withErrors(['error' => 'Data sudah diproses sebelumnya']);
+            }
+            
+            $laporanData->update([
+                'status' => 'approved',
+                'approved_by' => auth()->id(),
+                'approved_at' => now(),
+            ]);
+            
+            return redirect()->back()->with('success', 'Pengajuan berhasil disetujui');
+        } catch (\Exception $e) {
+            return redirect()->back()->withErrors(['error' => 'Gagal menyetujui: ' . $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Bulk approve pengajuan data laporan oleh admin
+     */
+    public function bulkApproveData(Request $request, $templateId)
+    {
+        // Check permission: admin harus punya "Approve"
+        if (!checkPermission("{$this->permission_main} Approve")) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $request->validate([
+            'ids' => 'required|array',
+            'ids.*' => 'required|integer|exists:laporan_datas,id',
+        ]);
+
+        try {
+            $laporanDatas = LaporanData::whereIn('id', $request->ids)
+                ->where('laporan_template_id', $templateId)
+                ->where('status', 'pending')
+                ->get();
+
+            if ($laporanDatas->isEmpty()) {
+                return redirect()->back()->withErrors(['error' => 'Tidak ada data pending yang dapat disetujui']);
+            }
+
+            $count = 0;
+            foreach ($laporanDatas as $laporanData) {
+                $laporanData->update([
+                    'status' => 'approved',
+                    'approved_by' => auth()->id(),
+                    'approved_at' => now(),
+                ]);
+                $count++;
+            }
+            
+            return redirect()->back()->with('success', "{$count} pengajuan berhasil disetujui");
+        } catch (\Exception $e) {
+            return redirect()->back()->withErrors(['error' => 'Gagal menyetujui: ' . $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Bulk reject pengajuan data laporan oleh admin
+     */
+    public function bulkRejectData(Request $request, $templateId)
+    {
+        // Check permission: admin harus punya "Reject"
+        if (!checkPermission("{$this->permission_main} Reject")) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $request->validate([
+            'ids' => 'required|array',
+            'ids.*' => 'required|integer|exists:laporan_datas,id',
+            'rejection_reason' => 'required|string|max:500',
+        ]);
+
+        try {
+            $laporanDatas = LaporanData::whereIn('id', $request->ids)
+                ->where('laporan_template_id', $templateId)
+                ->where('status', 'pending')
+                ->get();
+
+            if ($laporanDatas->isEmpty()) {
+                return redirect()->back()->withErrors(['error' => 'Tidak ada data pending yang dapat ditolak']);
+            }
+
+            $count = 0;
+            foreach ($laporanDatas as $laporanData) {
+                $laporanData->update([
+                    'status' => 'rejected',
+                    'rejected_by' => auth()->id(),
+                    'rejected_at' => now(),
+                    'rejection_reason' => $request->rejection_reason,
+                ]);
+                $count++;
+            }
+            
+            return redirect()->back()->with('success', "{$count} pengajuan ditolak");
+        } catch (\Exception $e) {
+            return redirect()->back()->withErrors(['error' => 'Gagal menolak: ' . $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Reject pengajuan data laporan oleh admin
+     */
+    public function rejectData(Request $request, $templateId, $dataId)
+    {
+        // Check permission: admin harus punya "Reject"
+        if (!checkPermission("{$this->permission_main} Reject")) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $request->validate([
+            'rejection_reason' => 'required|string|max:500',
+        ]);
+
+        try {
+            $laporanData = LaporanData::findOrFail($dataId);
+            
+            if ($laporanData->laporan_template_id != $templateId) {
+                return redirect()->back()->withErrors(['error' => 'Data tidak ditemukan']);
+            }
+            
+            if ($laporanData->status !== 'pending') {
+                return redirect()->back()->withErrors(['error' => 'Data sudah diproses sebelumnya']);
+            }
+            
+            $laporanData->update([
+                'status' => 'rejected',
+                'rejected_by' => auth()->id(),
+                'rejected_at' => now(),
+                'rejection_reason' => $request->rejection_reason,
+            ]);
+            
+            return redirect()->back()->with('success', 'Pengajuan ditolak');
+        } catch (\Exception $e) {
+            return redirect()->back()->withErrors(['error' => 'Gagal menolak: ' . $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Approve pengajuan uang masuk oleh admin
+     */
+    public function approveUangMasuk($templateId, $uangMasukId)
+    {
+        // Check permission: admin harus punya "Approve"
+        if (!checkPermission("{$this->permission_main} Approve")) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        try {
+            $uangMasuk = LaporanUangMasuk::findOrFail($uangMasukId);
+            
+            if ($uangMasuk->laporan_template_id != $templateId) {
+                return redirect()->back()->withErrors(['error' => 'Data tidak ditemukan']);
+            }
+            
+            if ($uangMasuk->status !== 'pending') {
+                return redirect()->back()->withErrors(['error' => 'Data sudah diproses sebelumnya']);
+            }
+            
+            $uangMasuk->update([
+                'status' => 'approved',
+                'approved_by' => auth()->id(),
+                'approved_at' => now(),
+            ]);
+            
+            return redirect()->back()->with('success', 'Pengajuan berhasil disetujui');
+        } catch (\Exception $e) {
+            return redirect()->back()->withErrors(['error' => 'Gagal menyetujui: ' . $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Reject pengajuan uang masuk oleh admin
+     */
+    public function rejectUangMasuk(Request $request, $templateId, $uangMasukId)
+    {
+        // Check permission: admin harus punya "Reject"
+        if (!checkPermission("{$this->permission_main} Reject")) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $request->validate([
+            'rejection_reason' => 'required|string|max:500',
+        ]);
+
+        try {
+            $uangMasuk = LaporanUangMasuk::findOrFail($uangMasukId);
+            
+            if ($uangMasuk->laporan_template_id != $templateId) {
+                return redirect()->back()->withErrors(['error' => 'Data tidak ditemukan']);
+            }
+            
+            if ($uangMasuk->status !== 'pending') {
+                return redirect()->back()->withErrors(['error' => 'Data sudah diproses sebelumnya']);
+            }
+            
+            $uangMasuk->update([
+                'status' => 'rejected',
+                'rejected_by' => auth()->id(),
+                'rejected_at' => now(),
+                'rejection_reason' => $request->rejection_reason,
+            ]);
+            
+            return redirect()->back()->with('success', 'Pengajuan ditolak');
+        } catch (\Exception $e) {
+            return redirect()->back()->withErrors(['error' => 'Gagal menolak: ' . $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Form pengajuan untuk users (create)
+     */
+    public function pengajuan($id)
+    {
+        // Check permission: user harus punya "Input Uang"
+        if (!checkPermission("{$this->permission_main} Input Uang")) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $template = $this->repository->getById($id);
+        
+        $data = $this->buildViewData([
+            'template' => $template,
+        ]);
+        
+        return inertia("modules/{$this->route}/Pengajuan", $data);
+    }
+
+    /**
+     * Halaman persetujuan pengajuan untuk admin
+     */
+    public function approval($id)
+    {
+        if (!checkPermission("{$this->permission_main} Approve") && !checkPermission("{$this->permission_main} Reject")) {
+            abort(403, 'Unauthorized action.');
+        }
+    
+        $template = $this->repository->getById($id);
+        
+        // Ambil hanya data pending tanpa ORDER BY di DB (sort di PHP untuk menghindari MySQL sort buffer issue)
+        $laporanDatas = LaporanData::with(['laporan_kategori', 'created_by_user'])
+            ->where('laporan_template_id', $id)
+            ->where('status', 'pending')
+            ->whereNotNull('submitted_at')
+            ->get();
+        
+        // Sort di PHP untuk menghindari MySQL sort buffer issue
+        $laporanDatas = $laporanDatas->sortBy('submitted_at')->values();
+        
+        $data = $this->buildViewData([
+            'template' => $template,
+            'laporan_datas' => $laporanDatas,
+        ]);
+    
+        return inertia("modules/{$this->route}/Approval", $data);
+    }
+
+    /**
+     * Rekap pengajuan - menampilkan semua pengajuan dengan nama user
+     */
+    public function rekap($id)
+    {
+        if (!checkPermission("{$this->permission_main} Rekap")) {
+            abort(403, 'Unauthorized action.');
+        }
+    
+        $template = $this->repository->getById($id);
+    
+        $query = LaporanData::with(['laporan_kategori', 'created_by_user', 'approved_by_user', 'rejected_by_user'])
+            ->where('laporan_template_id', $id)
+            ->whereNotNull('submitted_at');
+    
+        if (!checkPermission("{$this->permission_main} Rekap")) {
+            $query->where('created_by', auth()->id());
+        }
+    
+        // Ambil data tanpa ORDER BY di DB (sort di PHP untuk menghindari MySQL sort buffer issue)
+        $laporanDatas = $query->get();
+        
+        // Sort di PHP untuk menghindari MySQL sort buffer issue
+        $laporanDatas = $laporanDatas->sortByDesc('submitted_at')->values();
+        
+        $data = $this->buildViewData([
+            'template' => $template,
+            'laporan_datas' => $laporanDatas,
+        ]);
+    
+        return inertia("modules/{$this->route}/Rekap", $data);
+    }
     /**
      * Override destroy method untuk handle JSON response dan route name yang benar
      */

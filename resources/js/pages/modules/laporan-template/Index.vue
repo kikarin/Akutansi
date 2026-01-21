@@ -6,7 +6,7 @@ import axios from 'axios';
 import { ref } from 'vue';
 import { usePermission } from '@/composables/usePermission';
 
-const { canTabel, canDetail, canEdit, canDelete, canAdd, canViewTabel } = usePermission();
+const { canTabel, canDetail, canEdit, canDelete, canAdd, canViewTabel, canInputUang, canApprove, canReject, canRekap } = usePermission();
 const { toast } = useToast();
 
 const breadcrumbs = [{ title: 'Laporan Keuangan', href: '/laporan-keuangan/templates' }];
@@ -79,11 +79,37 @@ const actions = (row: any) => {
         });
     }
 
-    // Tabel action (edit tabel)
+    // Tabel action (edit tabel) - untuk admin
     if (canTabel.value) {
         baseActions.push({
             label: 'Edit Tabel',
             onClick: () => router.visit(`/laporan-keuangan/templates/${row.id}/tabel`),
+        });
+    }
+
+    // Buat Pengajuan action - untuk users dengan permission Input Uang
+    // Tampilkan jika user punya permission Input Uang
+    // (tidak perlu cek !canTabel karena bisa saja admin juga mau buat pengajuan untuk testing)
+    if (canInputUang.value) {
+        baseActions.push({
+            label: 'Buat Pengajuan',
+            onClick: () => router.visit(`/laporan-keuangan/templates/${row.id}/pengajuan`),
+        });
+    }
+
+    // Approval action - untuk admin dengan permission Approve/Reject
+    if ((canApprove.value || canReject.value) && canRekap.value) {
+        baseActions.push({
+            label: 'Persetujuan',
+            onClick: () => router.visit(`/laporan-keuangan/templates/${row.id}/approval`),
+        });
+    }
+
+    // Rekap action - untuk users melihat pengajuan mereka
+    if (canInputUang.value || canRekap.value) {
+        baseActions.push({
+            label: 'Rekap',
+            onClick: () => router.visit(`/laporan-keuangan/templates/${row.id}/rekap`),
         });
     }
 
